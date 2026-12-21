@@ -2044,18 +2044,21 @@ async function mountJournal(root, data) {
       if (avail >= hudTop + hudBottom) top = hudTop + (avail - hudTop - hudBottom) / 2;
       else if (avail >= ZOOM_TOP + ZOOM_BOTTOM) top = hudTop - ((hudTop + hudBottom - avail) * (hudTop - ZOOM_TOP)) / (hudTop - ZOOM_TOP + hudBottom - ZOOM_BOTTOM);
       else { const cut = ZOOM_TOP + ZOOM_BOTTOM - avail; k = clamp(cut / cutMax); top = ZOOM_TOP - (cut * wTop) / cutMax; }
-      // centred; if the map doesn't fit beside the book, the book stays whole at the left and the map runs off the edge;
-      // while the book grows to fill the screen it moves to its middle
-      const sxScene = Math.max(vw / 2 - ((left + right) / 2) * scale, 12 - left * scale);
-      const sx = Math.round(k ? clamp(lerp(sxScene, vw / 2, k), half * scale, vw - half * scale) : sxScene), sy = Math.round(top + (TABS_UP + PAGE_H / 2) * scale);
-      root.classList.toggle("is-zoomed", avail < hudTop + hudBottom - 0.5 || sx + right * scale > vw);
+      // Centred while everything fits (the default). Zoomed in past that, the book keeps to the left edge (DM: "so that the
+      // map still fits") and the map card beside it shrinks into the room left on the right, down to 60 % (past that it
+      // runs off the edge); the who's-who under it follows. (Both are continuous where the scene just fits.)
+      const fits = sceneW * scale <= vw - 24 + 0.5;
+      const sx = Math.round(fits ? vw / 2 - ((left + right) / 2) * scale : clamp(12 - left * scale, half * scale, vw - half * scale));
+      const sy = Math.round(top + (TABS_UP + PAGE_H / 2) * scale);
+      const msz = fits ? MAP_SZ : MAP_SZ * clamp(((vw - 12 - sx) / scale - MAP_X) / (mapW + 10), 0.6, 1);
+      root.classList.toggle("is-zoomed", avail < hudTop + hudBottom - 0.5 || !fits);
       root.classList.toggle("is-filled", k > 0);   // (the slips leave the screen: so does the session line)
       scene.style.setProperty("--sx", `${sx}px`);
       scene.style.setProperty("--sy", `${sy}px`);
-      M.map.style.setProperty("--msz", String(MAP_SZ));
+      M.map.style.setProperty("--msz", msz.toFixed(4));
       whoBox.style.setProperty("--wx", `${Math.round(sx + (MAP_X + 6) * scale)}px`);       // under the map card, beside the book
-      whoBox.style.setProperty("--wy", `${Math.round(sy + (PAGE_H / 2 - 222) * scale)}px`);
-      whoBox.style.setProperty("--wsc", scale.toFixed(4));
+      whoBox.style.setProperty("--wy", `${Math.round(sy + (PAGE_H / 2 - 222 - 590 * (MAP_SZ - msz)) * scale)}px`);
+      whoBox.style.setProperty("--wsc", ((scale * msz) / MAP_SZ).toFixed(4));
       M.map.style.setProperty("--mx", `${MAP_X}px`);
       M.map.style.setProperty("--my", `${-PAGE_H / 2 + 30}px`);
     } else {
