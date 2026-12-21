@@ -555,17 +555,30 @@ const SINGLE_BP = 760;
 // book grows on to fill the screen
 const ZOOM_TOP = 6, ZOOM_BOTTOM = 24;
 
-/* The browser's zoom (DM, Dec 2026: "zooming in should make the book fill the screen"; "but the default should be as it
-   once was"). No browser reports its zoom level, but zooming changes devicePixelRatio: the ratio is taken against the one
-   the page was opened with, so the journal always opens as it was laid out (the book and all its slips, with a gap above
-   and below), whatever zoom the browser kept for the site, and zooming in from there makes the book bigger. (A ratio kept
-   from the first visit made a page opened later look zoomed in, or not, by chance.) Another screen (the window moved to
-   one with another scaling) starts afresh: a screen is known by its width in device-independent px (Chromium keeps it
-   under zoom) or in device px (Firefox reports CSS px, which zoom scales). */
-let zoomBase = null;
+/* The browser's zoom (DM, Dec 2026: "zooming in should make the book fill the screen", "the default should be as it once
+   was", "more predictable"). No browser reports its zoom level, but zooming changes devicePixelRatio. The ratio at 100 %
+   is the one the journal was first opened with on this screen, kept in localStorage, and Ctrl+0 (the browser's own
+   reset to its default zoom) sets it anew, so the reader's usual zoom is the journal's default layout. (A ratio taken
+   from each page load made the size depend on the zoom the browser had kept for the site.) A screen is known by its width
+   in device-independent px (Chromium keeps it under zoom) or in device px (Firefox reports CSS px, which zoom scales). */
+const ZOOM_KEY = "tj-zoom";
+let zoomBase = null, zoomReset = 0;
 function zoomLevel() {
   const dpr = devicePixelRatio || 1, sw = screen.width, phys = Math.round(screen.width * dpr);
-  if (!zoomBase || (zoomBase.sw !== sw && Math.abs(zoomBase.phys - phys) > 2)) zoomBase = { dpr, sw, phys };
+  const here = (b) => !!b?.dpr && (b.sw === sw || Math.abs(b.phys - phys) <= 2);
+  const reset = zoomReset > 0 && performance.now() - zoomReset < 1000;
+  if (reset || !here(zoomBase)) {
+    let known = [];
+    try { known = JSON.parse(localStorage.getItem(ZOOM_KEY) || "[]"); } catch { /* no storage: from this load on */ }
+    if (!Array.isArray(known)) known = [];
+    const i = known.findIndex(here);
+    zoomBase = !reset && i >= 0 ? known[i] : { dpr, sw, phys };
+    if (reset || i < 0) {
+      known = [zoomBase, ...known.filter((_, j) => j !== i)].slice(0, 4);   // (a few screens)
+      try { localStorage.setItem(ZOOM_KEY, JSON.stringify(known)); } catch { /* no storage */ }
+    }
+    zoomReset = 0;
+  }
   return dpr / zoomBase.dpr;
 }
 const FONT_HREF =
@@ -2002,7 +2015,9 @@ async function mountJournal(root, data) {
     measureRoot();
     vw = stage.clientWidth || innerWidth;
     vh = stage.clientHeight || innerHeight;
-    const newMode = vw <= SINGLE_BP || (vw < vh * 0.82 && vw <= 1100) ? "single" : "double";   // phones, and portrait screens
+    // phones, and portrait screens; judged by the window at 100 %, so zooming in never turns a desktop into a phone
+    const zw = vw * zoomLevel();
+    const newMode = zw <= SINGLE_BP || (vw < vh * 0.82 && zw <= 1100) ? "single" : "double";
     root.classList.toggle("is-single", newMode === "single");
     hint.textContent = newMode === "single" ? "Swipe, tap or scroll to open the journal" : "Scroll to open the journal";
     const remode = newMode !== mode || !leaves.length;
@@ -2013,14 +2028,14 @@ async function mountJournal(root, data) {
       const left = -(PAGE_W + BOARD) - tabs, right = MAP_X + mapW + 10, half = PAGE_W + BOARD;
       const hudTop = HUD_TOP * UI, hudBottom = HUD_BOTTOM * UI, sceneW = right - left, sceneH = TABS_UP + PAGE_H + BOARD;
       const fitScene = (w, h) => Math.min((w - 24) / sceneW, (h - hudTop - hudBottom) / sceneH, 1.15 * UI);
-      scale = fitScene(vw, vh);
-      // Zoomed in, the book keeps the size it has at 100 %, times the zoom (as anything on a web page does), until the book
-      // itself fills the screen: its pages from the top edge to the bottom one (the slips and the boards' rims just beyond),
-      // or its boards from the left edge to the right one. (Fitting the whole scene to the viewport made zooming in shrink
-      // the book: the HUD's margins grew with the zoom.)
+      // The book's size on screen follows the browser's zoom, as anything on a web page does: at 100 % the default layout,
+      // smaller below, bigger above, until the book itself fills the screen: its pages from the top edge to the bottom one
+      // (the slips and the boards' rims just beyond), or its boards from the left edge to the right one. In CSS px: the
+      // default layout of this window at 100 %, capped there. (Fitting the whole scene to the viewport at any zoom made
+      // zooming in shrink the book a little, and zooming out grow it: the HUD's margins grow with the zoom.)
       const full = Math.min(vw / (2 * half), (vh + 1) / PAGE_H);   // (+1: a page edge rounded to whole px never shows the rim)
       const z = zoomLevel();
-      if (z > 1.01) scale = Math.max(scale, Math.min(fitScene(vw * z, vh * z), full));
+      scale = Math.min(fitScene(vw * z, vh * z), full);
       // The height it lacks is taken from the HUD's margins first (the session line then lies over the desk), down to
       // ZOOM_TOP / ZOOM_BOTTOM; then from those, the slips above the book and the boards' rims (k: 0 → 1), until the pages
       // reach the edges
@@ -3452,6 +3467,13 @@ void main() {
   }, { passive: true });
 
   /* ---- keyboard ---- */
+  // Ctrl+0 / ⌘0 resets the browser's zoom to its default: that is 100 % for the journal from now on (zoomLevel). If the zoom
+  // was there already, nothing resizes: lay out again anyway
+  addEventListener("keydown", (e) => {
+    if (frozen || !(e.ctrlKey || e.metaKey) || !(e.key === "0" || e.code === "Digit0" || e.code === "Numpad0")) return;
+    zoomReset = performance.now();
+    setTimeout(() => { if (zoomReset) layout(); }, 350);
+  });
   addEventListener("keydown", (e) => {
     if (frozen) return;
     const r = root.getBoundingClientRect();
