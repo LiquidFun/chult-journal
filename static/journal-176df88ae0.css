@@ -444,7 +444,7 @@ body { margin: 0; background: #120c08; color: #e9dcc0; }
   padding: 0; margin: 0; border: 0; background: none; cursor: pointer; line-height: 0;
   transform: rotate(var(--trot, 0deg)); transform-origin: 50% 100%;
   filter: drop-shadow(0 1px 1.2px rgba(30,18,8,.38)) drop-shadow(0 0 .4px rgba(30,18,8,.3));
-  transition: left .45s ease, transform .25s ease, opacity .3s ease;
+  transition: transform .25s ease, opacity .3s ease;   /* (no transition on left: a slip turns with its page, see tabsFollow) */
 }
 .tj-root .tj-tab.is-left { left: calc(-1 * var(--tx, 400px) - var(--tw, 42px)); }
 .tj-root .tj-tab:hover { transform: rotate(var(--trot, 0deg)) translateY(-5px); }
@@ -518,13 +518,46 @@ body { margin: 0; background: #120c08; color: #e9dcc0; }
   right: 24px; bottom: 10px; max-width: min(48vw, 640px); overflow: hidden; text-overflow: ellipsis;
   font-size: 15px; line-height: 18px; font-style: italic; color: rgba(233,220,192,.8); text-align: right;
 }
-.tj-root .tj-hud-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(233,220,192,.08); }
-.tj-root .tj-hud-progress i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transform: scaleX(var(--prog, 0)); transform-origin: 0 50%; transition: transform .3s linear; background: linear-gradient(90deg, rgba(184,149,92,.5), #d6b67c); will-change: transform; }   /* (a layer for good: one made for each transition, and dropped after it, re-rasterized whatever lies above it) */
+/* the progress bar: the whole campaign (web edition: both books). Under the pointer it grows, shows a tick where each session
+   starts and the session under the pointer; a click or a drag goes there (journal.js). The strip above the bar is part of
+   it, so it is easy to hit. (Bar and fill are layers for good: one made for each transition, and dropped after it,
+   re-rasterized whatever lies above it.) */
+.tj-root .tj-hud-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; pointer-events: auto; cursor: pointer; touch-action: none; }
+.tj-root .tj-prog-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: rgba(233,220,192,.1);
+  transform: scaleY(.5); transform-origin: 50% 100%; transition: transform .18s ease, background-color .18s ease; will-change: transform;
+}
+.tj-root .tj-prog-bar > i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; transform: scaleX(var(--prog, 0)); transform-origin: 0 50%; transition: transform .3s linear, opacity .3s ease; background: linear-gradient(90deg, rgba(184,149,92,.5), #d6b67c); will-change: transform; }
+.tj-root .tj-hud-progress.is-pending .tj-prog-bar > i { opacity: 0; }   /* (until the other book's length is known) */
+.tj-root .tj-prog-hl { position: absolute; top: 0; bottom: 0; background: rgba(255,240,205,.32); box-shadow: inset 0 0 0 1px rgba(255,240,205,.4); opacity: 0; transition: opacity .15s ease; }
+.tj-root .tj-prog-ticks { position: absolute; inset: 0; opacity: 0; transition: opacity .18s ease; }
+.tj-root .tj-prog-ticks i { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(18,12,8,.75); box-shadow: 1px 0 0 rgba(255,240,210,.22); }
+.tj-root .tj-prog-ticks i.is-book { width: 4px; margin-left: -2px; background: #120c08; box-shadow: none; }
+.tj-root .tj-hud-progress.is-on .tj-prog-bar { transform: none; background-color: rgba(18,12,8,.6); }
+.tj-root .tj-hud-progress.is-on :is(.tj-prog-hl, .tj-prog-ticks) { opacity: 1; }
+.tj-root .tj-prog-tip {
+  position: absolute; left: var(--tx, 50%); bottom: 20px; display: flex; flex-direction: column; align-items: center; max-width: min(380px, 90vw); padding: 6px 12px 7px;
+  font-family: var(--tj-fell); color: var(--tj-ink); text-align: center; white-space: nowrap; pointer-events: none;
+  background: rgba(240,228,200,.96); border: 1px solid rgba(58,36,19,.35); box-shadow: 0 6px 18px rgba(0,0,0,.45);
+  opacity: 0; transform: translate(-50%, 5px); transition: opacity .15s ease, transform .15s ease;
+}
+.tj-root .tj-hud-progress.is-on .tj-prog-tip { opacity: 1; transform: translate(-50%, 0); }
+.tj-root .tj-prog-tip .n { font-family: var(--tj-fell-sc); font-size: 17px; letter-spacing: .1em; color: #3a2413; }
+.tj-root .tj-prog-tip .d { font-size: 14px; font-style: italic; color: #6b4a2a; }
+.tj-root .tj-prog-tip .p { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-family: var(--tj-oliver, var(--tj-hand)); font-size: 16px; line-height: 1.25; color: #3a2413; }
+.tj-root .tj-prog-tip :empty { display: none; }
+.tj-root.is-single .tj-hud-progress { height: 4px; pointer-events: none; }
+.tj-root.is-single .tj-prog-bar { height: 4px; transform: none; }
 .tj-root .tj-hud-keys { position: absolute; right: 24px; top: 14px; font-family: var(--tj-fell); font-size: 14px; opacity: .55; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
 /* desktop: the HUD text 20% larger (UI in journal.js scales the book's room to match); the place line at the bottom right
    is gone there (DM round 28; the web edition puts the other book in that corner) */
 .tj-root:not(.is-single) :is(.tj-hud-session, .tj-hud-keys, .tj-hint, .tj-end) { zoom: 1.2; }
 .tj-root:not(.is-single) .tj-hud-place { display: none; }
+.tj-root.is-zoomed .tj-hud-keys { display: none; }   /* (zoomed in, the book fills the screen: the hint would lie on the map) */
+.tj-root.is-zoomed .tj-hud-session::before {   /* …and the session lies over the slips: a little darkness behind it */
+  content: ""; position: absolute; inset: -18px -64px -22px -40px; z-index: -1;
+  background: radial-gradient(farthest-side, rgba(12,8,4,.82), rgba(12,8,4,.62) 55%, rgba(12,8,4,0));
+}
 .tj-root .tj-hint {
   position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 41;
   font-family: var(--tj-fell); font-style: italic; font-size: 18px; color: var(--tj-hud); text-shadow: 0 1px 4px rgba(0,0,0,.9);
@@ -1198,10 +1231,11 @@ body { margin: 0; background: #120c08; color: #e9dcc0; }
 .tj-root.is-handing-off .tj-end { opacity: 0; transition: opacity .25s ease; }
 
 /* the other book: closed, lying in the lower right corner of the desk (placed by shelf.js), running off the bottom edge;
-   it lifts under the hand */
+   it lifts under the hand. It lies in the open book's stage: over the desk, the map and the portraits, under the HUD (the
+   progress bar), the end card and the journal's cards */
 .tj-shelf-other {
   --tilt: -7deg;
-  position: fixed; left: 0; top: 100vh; z-index: 900; width: 160px; aspect-ratio: 574 / 808;
+  position: absolute; left: 0; top: 100%; z-index: 35; width: 160px; aspect-ratio: 574 / 808;
   padding: 0; border: 0; background: none; cursor: pointer;
   transform: rotate(var(--tilt)); transition: transform .35s cubic-bezier(.3,.7,.3,1);
 }
@@ -1222,10 +1256,22 @@ body { margin: 0; background: #120c08; color: #e9dcc0; }
 .tj-shelf-other:focus-visible .tj-shelf-thumb { outline: 2px solid #c9a467; outline-offset: 4px; }
 .tj-shelf-other.is-busy { pointer-events: none; }
 
+/* Book I lying in Book II's stage: journal.css themes Book II's covers through the ancestor .tj-root[data-volume="2"], which
+   is Book II's own root here, so Book I's cover gets its own look back (the values of the plain .tj-root rules) */
+.tj-root[data-volume="2"] .tj-shelf-card[data-volume="1"] .tj-face--board { background-image: var(--tj-leather-grain), radial-gradient(ellipse at 35% 25%, rgba(255,215,170,.16), transparent 62%), linear-gradient(160deg, #5c3c24, #36210f); }
+.tj-root[data-volume="2"] .tj-shelf-card[data-volume="1"] .tj-cover.has-image::before { border-color: rgba(20,10,4,.35); }
+.tj-root[data-volume="2"] .tj-shelf-card[data-volume="1"] .tj-cover.has-image::after { background: linear-gradient(90deg, rgba(0,0,0,.5), transparent 30px), radial-gradient(ellipse 80% 60% at 40% 30%, rgba(255,220,170,.08), transparent 70%); }
+.tj-root[data-volume="2"] .tj-shelf-card[data-volume="1"] .tj-cover-title .t1 { color: transparent; }
+.tj-root[data-volume="2"] .tj-shelf-card[data-volume="1"] .tj-backcover::after { background: radial-gradient(circle at 0 100%, rgba(200,150,100,.3), transparent 70px), linear-gradient(270deg, rgba(0,0,0,.45), transparent 26px); }
+
 /* a closed book drawn by the journal's own cover code (shelf.js card()): front cover, and the back board on its reverse */
 .tj-root.tj-shelf-card { position: absolute; left: 0; top: 0; width: 574px; height: 808px; background: none; pointer-events: none; }
-.tj-shelf-flip { position: absolute; inset: 0; }
-.tj-shelf-flip > .tj-face--board { left: 0; top: 0; }
+.tj-shelf-flip, .tj-shelf-side { position: absolute; inset: 0; }
+.tj-shelf-side > .tj-face--board { left: 0; top: 0; }
+/* its slips, behind the board: laid out as on the book (from the spine, the page under the board 14 px down); on the back
+   board the spine is its right edge */
+.tj-closed-slips { position: absolute; left: 0; top: 14px; }
+.tj-closed-slips.on-back { left: 574px; }
 .tj-shelf-card .is-back, .tj-shelf-card.show-back .is-front { visibility: hidden; }
 .tj-shelf-card.show-back .is-back { visibility: visible; }
 

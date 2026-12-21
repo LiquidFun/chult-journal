@@ -551,6 +551,25 @@ const UI = 1.2;
 // Each spread rests LEAD (viewport heights) into its segment; O_F is how far a hovered corner lifts (book px).
 const LEAD = 0.24, O_F = [-82, -62];
 const SINGLE_BP = 760;
+// zoomed in, the book may fill the screen: px kept free above the slips and below the book (the progress bar)
+const ZOOM_TOP = 6, ZOOM_BOTTOM = 24;
+
+/* The browser's zoom (DM, Dec 2026: "zooming in should make the book fill the screen"). No browser reports its zoom
+   level, but zooming changes devicePixelRatio: the ratio is taken against the one this screen had when the journal was
+   first opened on it, which is kept, so a reload at 150 % still counts as zoomed; a lower one replaces it (the first
+   visit may have been zoomed in already: Ctrl+0 then sets things right). A screen is known by its width in
+   device-independent px (Chromium keeps it under zoom) or in device px (Firefox reports CSS px, which zoom scales). */
+let zoomBase = null;
+function zoomLevel() {
+  const dpr = devicePixelRatio || 1, sw = screen.width, phys = Math.round(screen.width * dpr);
+  const here = (b) => !!b?.dpr && (b.sw === sw || Math.abs(b.phys - phys) <= 2);
+  if (!here(zoomBase)) try { zoomBase = JSON.parse(localStorage.getItem("tj-zoom-base") || "null"); } catch { /* no storage */ }
+  if (!here(zoomBase) || dpr < zoomBase.dpr - 0.005) {
+    zoomBase = { dpr, sw, phys };
+    try { localStorage.setItem("tj-zoom-base", JSON.stringify(zoomBase)); } catch { /* no storage: zoom counts from this load */ }
+  }
+  return dpr / zoomBase.dpr;
+}
 const FONT_HREF =
   "https://fonts.googleapis.com/css2?family=Kalam:wght@300;400;700&family=Sue+Ellen+Francisco&family=Annie+Use+Your+Telescope&family=Covered+By+Your+Grace&family=Cedarville+Cursive&family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&family=Uncial+Antiqua&family=Reenie+Beanie&family=Cinzel+Decorative:wght@700&display=swap";
 
@@ -1041,6 +1060,87 @@ function buildBackCover(coverUrl) {
   }
   return f;
 }
+/* ---- bookmarks: torn slips of old paper tucked between the pages, one per session (Book III: per chapter) ---- */
+/* a book's sessions in reading order, each with its first page (an index into qs: page sections, or the engine's faces);
+   a session that starts mid-page (a heading with data-session-start) starts on that page */
+function sessionStarts(qs, byChapter = false) {
+  const seen = new Set(), out = [];
+  qs.forEach((q, page) => {
+    const keys = byChapter ? [(q.dataset.tab || "").match(/Chapter\s+([IVXLC]+)/)?.[1]]   // ("Chapter IV · …" → IV)
+      : [q.dataset.session, q.dataset.sessionStart || q.querySelector("[data-session-start]")?.dataset.sessionStart];
+    for (const key of keys) if (key && !seen.has(key)) { seen.add(key); out.push({ key, page }); }
+  });
+  return out;
+}
+function slipSVG(seed, label, wMax = 48, tall = 0, theme = "") {
+  const r = seeded(seed);
+  const w = Math.max(22, wMax - 18 + r() * 18), h = 64 + r() * 14 + tall;   // full slip; ~35–70 px show above the page edge
+  const pts = [[0, h]];
+  const n = 7 + Math.floor(r() * 4);
+  for (let i = 0; i <= n; i++) {                      // torn top edge
+    const x = (w * i) / n, y = 2 + r() * 9 + (i === 0 || i === n ? 4 : 0) + (i / n) * (r() - 0.5) * 8;
+    pts.push([x, y]);
+    if (i < n) pts.push([x + w / n / 2 + (r() - 0.5) * 2, y + (r() - 0.25) * 5]);
+  }
+  pts.push([w, h]);
+  const d = "M" + pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" L") + " Z";
+  const id = `tjslip${seed}`;
+  const th = theme === "thayan";
+  const dm = theme === "dm";
+  const tone = (th ? ["#d6bea6", "#ccb097", "#dbc5ae", "#c7a68e", "#d0b6a0"] : dm ? ["#e2dfd2", "#d8d4c4", "#e6e3d7", "#d2cdbb", "#dedacb"]
+    : ["#d9c49a", "#cfb88a", "#ddcba4", "#c9b080", "#d4bf93"])[seed % 5];
+  const [s0, s7, s1] = th ? ["#9e7865", "#d9c4ae", "#c09a84"] : dm ? ["#a59f88", "#e1ddcf", "#c8c2ad"] : ["#a98a5a", "#d8c49c", "#c4a877"];
+  // Book II: each slip is tied with a short length of red cord just above the page edge
+  const cy = th ? 47 + r() * 4 : 0, knot = th ? w * (0.62 + r() * 0.2) : 0;   // (Book I draws no extra random numbers)
+  const cord = th ? `<path d="M-1.5,${(cy + 1).toFixed(1)} Q${(w / 2).toFixed(1)},${(cy - 2.5).toFixed(1)} ${(w + 1.5).toFixed(1)},${(cy + 0.5).toFixed(1)}" stroke="#7c1a14" stroke-width="2.1" fill="none"/>
+    <path d="M-1.5,${(cy + 1).toFixed(1)} Q${(w / 2).toFixed(1)},${(cy - 2.5).toFixed(1)} ${(w + 1.5).toFixed(1)},${(cy + 0.5).toFixed(1)}" stroke="rgba(255,200,180,.28)" stroke-width=".6" stroke-dasharray="1.6 1.4" fill="none"/>
+    <circle cx="${knot.toFixed(1)}" cy="${(cy - 0.6).toFixed(1)}" r="2.3" fill="#6a1510"/>
+    <path d="M${knot.toFixed(1)},${cy.toFixed(1)} q${(2 + r() * 2).toFixed(1)},6 ${(1 + r() * 3).toFixed(1)},${(9 + r() * 4).toFixed(1)} M${knot.toFixed(1)},${cy.toFixed(1)} q-1,5 ${(-2 - r() * 2).toFixed(1)},${(8 + r() * 3).toFixed(1)}" stroke="#7c1a14" stroke-width="1.3" fill="none" stroke-linecap="round"/>` : "";
+  return `<svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}" aria-hidden="true">
+    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0.25" y2="1">
+        <stop offset="0" stop-color="${s0}"/><stop offset=".12" stop-color="${tone}"/><stop offset=".7" stop-color="${s7}"/><stop offset="1" stop-color="${s1}"/></linearGradient>
+      <radialGradient id="${id}f" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="rgba(140,95,45,.28)"/><stop offset="1" stop-color="rgba(140,95,45,0)"/></radialGradient></defs>
+    <path d="${d}" fill="url(#${id})"/>
+    <path d="${d}" fill="none" stroke="rgba(110,78,40,.55)" stroke-width=".8"/>
+    <ellipse cx="${(w * (0.25 + r() * 0.5)).toFixed(1)}" cy="${(16 + r() * 14).toFixed(1)}" rx="${(3 + r() * 5).toFixed(1)}" ry="${(2 + r() * 4).toFixed(1)}" fill="url(#${id}f)"/>
+    <path d="M${(w * 0.15).toFixed(1)},${(h * 0.62).toFixed(1)} l${(w * 0.7).toFixed(1)},${((r() - 0.5) * 3).toFixed(1)}" stroke="rgba(120,90,50,.18)" stroke-width=".7"/>
+    <text x="${(w / 2 + (r() - 0.5) * 4).toFixed(1)}" y="${(27 + r() * 6).toFixed(1)}" text-anchor="middle" class="tj-slip-num" transform="rotate(${((r() - 0.5) * 14).toFixed(1)} ${(w / 2).toFixed(1)} 26)">${label}</text>${cord}
+  </svg>`;
+}
+/* The slips of a book with these session keys: every session gets its own slot along the top edge (mirrored once its page
+   is turned), so slips never pile up; with many sessions they get narrower and alternate in height so every number stays
+   readable. A slip is placed by --tx (its left edge, book px from the spine), --trot, --tdy and --tw (see .tj-tab). */
+function slipSet(keys, theme = "") {
+  const n = keys.length;
+  const step = n > 1 ? Math.min(58, (PAGE_W - 96) / (n - 1)) : 58;
+  const wMax = Math.max(26, Math.min(48, step + 10));
+  return keys.map((key, i) => {
+    const tall = n > 8 && i % 2 ? 18 : 0;
+    const svg = slipSVG(7919 * (i + 3), key, wMax, tall, theme);
+    const [, w, h] = svg.match(/^<svg width="([\d.]+)" height="([\d.]+)"/).map(Number);
+    const r = seeded(31 * (i + 7));
+    const tx = Math.round(PAGE_W - 60 - wMax / 2 - i * step - r() * Math.min(10, step / 8));
+    const trot = ((r() - 0.5) * (n > 8 ? 6 : 11)).toFixed(1), tdy = Math.round(r() * 8) - tall;
+    return { key, svg, tx, trot, tdy, w, h };
+  });
+}
+function placeSlip(node, sl) {
+  node.style.setProperty("--tx", `${sl.tx}px`);
+  node.style.setProperty("--trot", `${sl.trot}deg`);
+  node.style.setProperty("--tdy", `${sl.tdy}px`);
+  node.style.setProperty("--tw", `${sl.w}px`);
+}
+/* the slips sticking out of a closed book, for a picture of it lying shut on its front (or, back: on its back) board — the
+   web edition's other book at the edge of the desk and the books in flight (shelf.js); laid out in the board's box */
+function closedSlips(keys, theme, back = false) {
+  const box = el("div", `tj-closed-slips${back ? " on-back" : ""}`);
+  for (const sl of slipSet(keys, theme)) {
+    const t = el("i", `tj-tab ${back ? "is-left" : "is-right"}`, sl.svg);
+    placeSlip(t, sl);
+    box.append(t);
+  }
+  return box;
+}
 function insideBoard(pageFace, which) {
   const f = el("div", `tj-face tj-face--board is-inside-${which}`);
   f.append(pageFace);
@@ -1493,7 +1593,7 @@ async function mountJournal(root, data) {
         <div class="tj-hud-session"><span class="n"></span><span class="d"></span></div>
         <div class="tj-hud-place"></div>
         <div class="tj-hud-keys">scroll or ← → to turn the page</div>
-        <div class="tj-hud-progress"><i></i></div>
+        <div class="tj-hud-progress" aria-hidden="true"><div class="tj-prog-bar"><i></i><b class="tj-prog-hl"></b><span class="tj-prog-ticks"></span></div><div class="tj-prog-tip"><span class="n"></span><span class="d"></span><span class="p"></span></div></div>
       </div>
       <div class="tj-who is-empty" role="list" aria-label="Who's who: the party and companions right now"><span class="tj-who-h" aria-hidden="true">with us</span><div class="tj-who-row"></div></div>
       <div class="tj-who-card" hidden role="tooltip"><div class="pic"><img alt=""></div><small class="cr"></small><div class="tx"><b></b><i></i><p></p></div></div>
@@ -1674,76 +1774,24 @@ async function mountJournal(root, data) {
   /* ---- bookmarks: torn slips of old paper tucked between the pages, one per session ----
      They sit behind the pages (only the top shows above the edge) and travel with their page. */
   let tabs = [];
-  function slipSVG(seed, label, wMax = 48, tall = 0) {
-    const r = seeded(seed);
-    const w = Math.max(22, wMax - 18 + r() * 18), h = 64 + r() * 14 + tall;   // full slip; ~35–70 px show above the page edge
-    const pts = [[0, h]];
-    const n = 7 + Math.floor(r() * 4);
-    for (let i = 0; i <= n; i++) {                      // torn top edge
-      const x = (w * i) / n, y = 2 + r() * 9 + (i === 0 || i === n ? 4 : 0) + (i / n) * (r() - 0.5) * 8;
-      pts.push([x, y]);
-      if (i < n) pts.push([x + w / n / 2 + (r() - 0.5) * 2, y + (r() - 0.25) * 5]);
-    }
-    pts.push([w, h]);
-    const d = "M" + pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" L") + " Z";
-    const id = `tjslip${seed}`;
-    const th = vol.theme === "thayan";
-    const dm = vol.theme === "dm";
-    const tone = (th ? ["#d6bea6", "#ccb097", "#dbc5ae", "#c7a68e", "#d0b6a0"] : dm ? ["#e2dfd2", "#d8d4c4", "#e6e3d7", "#d2cdbb", "#dedacb"]
-      : ["#d9c49a", "#cfb88a", "#ddcba4", "#c9b080", "#d4bf93"])[seed % 5];
-    const [s0, s7, s1] = th ? ["#9e7865", "#d9c4ae", "#c09a84"] : dm ? ["#a59f88", "#e1ddcf", "#c8c2ad"] : ["#a98a5a", "#d8c49c", "#c4a877"];
-    // Book II: each slip is tied with a short length of red cord just above the page edge
-    const cy = th ? 47 + r() * 4 : 0, knot = th ? w * (0.62 + r() * 0.2) : 0;   // (Book I draws no extra random numbers)
-    const cord = th ? `<path d="M-1.5,${(cy + 1).toFixed(1)} Q${(w / 2).toFixed(1)},${(cy - 2.5).toFixed(1)} ${(w + 1.5).toFixed(1)},${(cy + 0.5).toFixed(1)}" stroke="#7c1a14" stroke-width="2.1" fill="none"/>
-      <path d="M-1.5,${(cy + 1).toFixed(1)} Q${(w / 2).toFixed(1)},${(cy - 2.5).toFixed(1)} ${(w + 1.5).toFixed(1)},${(cy + 0.5).toFixed(1)}" stroke="rgba(255,200,180,.28)" stroke-width=".6" stroke-dasharray="1.6 1.4" fill="none"/>
-      <circle cx="${knot.toFixed(1)}" cy="${(cy - 0.6).toFixed(1)}" r="2.3" fill="#6a1510"/>
-      <path d="M${knot.toFixed(1)},${cy.toFixed(1)} q${(2 + r() * 2).toFixed(1)},6 ${(1 + r() * 3).toFixed(1)},${(9 + r() * 4).toFixed(1)} M${knot.toFixed(1)},${cy.toFixed(1)} q-1,5 ${(-2 - r() * 2).toFixed(1)},${(8 + r() * 3).toFixed(1)}" stroke="#7c1a14" stroke-width="1.3" fill="none" stroke-linecap="round"/>` : "";
-    return `<svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}" aria-hidden="true">
-      <defs><linearGradient id="${id}" x1="0" y1="0" x2="0.25" y2="1">
-          <stop offset="0" stop-color="${s0}"/><stop offset=".12" stop-color="${tone}"/><stop offset=".7" stop-color="${s7}"/><stop offset="1" stop-color="${s1}"/></linearGradient>
-        <radialGradient id="${id}f" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="rgba(140,95,45,.28)"/><stop offset="1" stop-color="rgba(140,95,45,0)"/></radialGradient></defs>
-      <path d="${d}" fill="url(#${id})"/>
-      <path d="${d}" fill="none" stroke="rgba(110,78,40,.55)" stroke-width=".8"/>
-      <ellipse cx="${(w * (0.25 + r() * 0.5)).toFixed(1)}" cy="${(16 + r() * 14).toFixed(1)}" rx="${(3 + r() * 5).toFixed(1)}" ry="${(2 + r() * 4).toFixed(1)}" fill="url(#${id}f)"/>
-      <path d="M${(w * 0.15).toFixed(1)},${(h * 0.62).toFixed(1)} l${(w * 0.7).toFixed(1)},${((r() - 0.5) * 3).toFixed(1)}" stroke="rgba(120,90,50,.18)" stroke-width=".7"/>
-      <text x="${(w / 2 + (r() - 0.5) * 4).toFixed(1)}" y="${(27 + r() * 6).toFixed(1)}" text-anchor="middle" class="tj-slip-num" transform="rotate(${((r() - 0.5) * 14).toFixed(1)} ${(w / 2).toFixed(1)} 26)">${label}</text>${cord}
-    </svg>`;
-  }
   function buildTabs() {
     tabs.forEach((t) => t.el.remove());
     tabs = [];
     root.querySelector(".tj-ribbon")?.remove();
     if (mode !== "double") return;
-    const seen = new Set();
-    const starts = [];
-    pages.forEach((p) => {
-      if (vol.theme === "dm") {   // the DM's book: one slip per chapter ("Chapter IV · …" → IV)
-        const c = (p.dataset.tab || "").match(/Chapter\s+([IVXLC]+)/)?.[1];
-        if (c && !seen.has(c)) { seen.add(c); starts.push([c, p]); }
-        return;
-      }
-      for (const s of [p.dataset.session, p.dataset.sessionStart]) if (s && !seen.has(s)) { seen.add(s); starts.push([s, p]); }
-    });
-    // every session gets its own slot along the top edge (mirrored once its page is turned), so slips never pile up;
-    // with many sessions they get narrower and alternate in height so every number stays readable
-    const n = starts.length;
-    const step = n > 1 ? Math.min(58, (PAGE_W - 96) / (n - 1)) : 58;
-    const wMax = Math.max(26, Math.min(48, step + 10));
-    starts.forEach(([s, p], i) => {
-      const tall = n > 8 && i % 2 ? 18 : 0;
-      const b = el("button", "tj-tab is-right", slipSVG(7919 * (i + 3), s, wMax, tall));
+    const starts = sessionStarts(pages, vol.theme === "dm");
+    slipSet(starts.map((x) => x.key), vol.theme).forEach((sl, i) => {
+      const s = sl.key, p = pages[starts[i].page];
+      const b = el("button", "tj-tab is-right", sl.svg);
       b.type = "button";
       const tabOf = vol.theme === "dm" ? p.dataset.tab : pages.find((q) => q.dataset.session === s)?.dataset.tab;
       b.title = (tabOf || `Session ${s}`).replace(/·/g, "—");
       b.setAttribute("aria-label", `Jump to ${b.title}`);
-      const r = seeded(31 * (i + 7));
-      b.style.setProperty("--tx", `${Math.round(PAGE_W - 60 - wMax / 2 - i * step - r() * Math.min(10, step / 8))}px`);
-      b.style.setProperty("--trot", `${((r() - 0.5) * (n > 8 ? 6 : 11)).toFixed(1)}deg`);
-      b.style.setProperty("--tdy", `${Math.round(r() * 8) - tall}px`);
-      b.style.setProperty("--tw", `${b.querySelector("svg").getAttribute("width")}px`);
+      placeSlip(b, sl);
       b.addEventListener("click", () => jumpTurn(p._spread));
       book.insertBefore(b, slotL);           // behind the pages: only the torn top shows
-      tabs.push({ el: b, page: p });
+      // (its box in book px, as .tj-tab places it: for following its page through a turn, see tabsFollow)
+      tabs.push({ el: b, page: p, tx: sl.tx, w: sl.w, top: -BOARD - 46 + sl.tdy, h: sl.h });
     });
     // a faded silk ribbon hanging out at the foot of the spine
     const rib = el("div", "tj-ribbon", `<svg width="150" height="70" viewBox="0 0 150 70" aria-hidden="true">
@@ -1882,6 +1930,7 @@ async function mountJournal(root, data) {
     if (t <= 0.0003 || t >= 0.9997) {   // at rest: the plain page; turned: the back lies flat as the left page
       F.box.classList.toggle("is-rest", t <= 0.0003);
       F.box.classList.toggle("is-turned", t >= 0.9997);
+      F.fold = null;
       if (F.clipped) { F.front.style.clipPath = F.back.style.clipPath = F.shadow.style.clipPath = ""; F.clipped = false; }
       return;
     }
@@ -1904,6 +1953,7 @@ async function mountJournal(root, data) {
     const mn = m[0] * n[0] + m[1] * n[1];
     const te = W * (1 - 2 * n[0] * n[0]) + 2 * mn * n[0], tf = -2 * W * n[0] * n[1] + 2 * mn * n[1];
     const T = mtx(a, b, c, d, te, tf);
+    F.fold = { n, m, a, b, te, tf };   // (for the slips riding on this leaf: tabsFollow)
     F.back.style.transform = T;
     F.shadow.style.transform = T;
     const gx = a * n[0] + b * n[1], gy = c * n[0] + d * n[1], gc = n[0] * (m[0] - te) + n[1] * (m[1] - tf);
@@ -1948,20 +1998,34 @@ async function mountJournal(root, data) {
   let vw = 0, vh = 0, scale = 1, curShift = 0;
   function layout() {
     dbgCall("layout");
+    // a new size (a resized window, the browser's zoom) keeps the reader where they are: the scroll timeline is measured in
+    // screen heights, so the same scroll offset would be another page (with another page layout: the same page)
+    const keep = vh && leaves.length && !frozen ? { p: scrollPos(), at: readingAt() } : null;
     measureRoot();
     vw = stage.clientWidth || innerWidth;
     vh = stage.clientHeight || innerHeight;
     const newMode = vw <= SINGLE_BP || (vw < vh * 0.82 && vw <= 1100) ? "single" : "double";   // phones, and portrait screens
     root.classList.toggle("is-single", newMode === "single");
     hint.textContent = newMode === "single" ? "Swipe, tap or scroll to open the journal" : "Scroll to open the journal";
-    if (newMode !== mode || !leaves.length) { mode = newMode; buildLeaves(); }
+    const remode = newMode !== mode || !leaves.length;
+    if (remode) { mode = newMode; buildLeaves(); }
     if (mode === "double") {
       const MAP_SZ = 0.86, mapW = 420 * MAP_SZ, tabs = 30;
       const MAP_X = PAGE_W + 20;   // map lies just beside the book, its corner barely touching the board
-      const left = -(PAGE_W + BOARD) - tabs, right = MAP_X + mapW + 10;
-      const hudTop = HUD_TOP * UI, sceneW = right - left, sceneH = TABS_UP + PAGE_H + BOARD, room = vh - hudTop - HUD_BOTTOM * UI;
-      scale = Math.min((vw - 24) / sceneW, room / sceneH, 1.15 * UI);
-      const sx = Math.round(vw / 2 - ((left + right) / 2) * scale), sy = Math.round(hudTop + Math.max(0, room - sceneH * scale) / 2 + (TABS_UP + PAGE_H / 2) * scale);
+      const left = -(PAGE_W + BOARD) - tabs, right = MAP_X + mapW + 10, bookRight = PAGE_W + BOARD + 10;
+      const hudTop = HUD_TOP * UI, hudBottom = HUD_BOTTOM * UI, sceneW = right - left, sceneH = TABS_UP + PAGE_H + BOARD, room = vh - hudTop - hudBottom;
+      const fitScene = (w, h) => Math.min((w - 24) / sceneW, (h - hudTop - hudBottom) / sceneH, 1.15 * UI);
+      scale = fitScene(vw, vh);
+      // Zoomed in, the book keeps the size it has at 100 %, times the zoom (as anything on a web page does), until the book
+      // alone fills the screen: then the HUD lies over the desk and the map beside the book may run off the right edge.
+      // (Fitting the whole scene to the viewport made zooming in shrink the book: the HUD's margins grew with the zoom.)
+      const z = zoomLevel();
+      if (z > 1.01) scale = Math.max(scale, Math.min(fitScene(vw * z, vh * z), (vw - 24) / (bookRight - left), (vh - ZOOM_TOP - ZOOM_BOTTOM) / sceneH));
+      const over = Math.max(0, sceneH * scale - room);   // taken from the HUD's margins, top and bottom in proportion
+      const top = over ? hudTop - (over * (hudTop - ZOOM_TOP)) / (hudTop - ZOOM_TOP + hudBottom - ZOOM_BOTTOM) : hudTop + (room - sceneH * scale) / 2;
+      // centred; if the map doesn't fit beside the book, the book stays whole at the left and the map runs off the edge
+      const sx = Math.round(Math.max(vw / 2 - ((left + right) / 2) * scale, 12 - left * scale)), sy = Math.round(top + (TABS_UP + PAGE_H / 2) * scale);
+      root.classList.toggle("is-zoomed", over > 0.5 || sx + right * scale > vw);
       scene.style.setProperty("--sx", `${sx}px`);
       scene.style.setProperty("--sy", `${sy}px`);
       M.map.style.setProperty("--msz", String(MAP_SZ));
@@ -1971,6 +2035,7 @@ async function mountJournal(root, data) {
       M.map.style.setProperty("--mx", `${MAP_X}px`);
       M.map.style.setProperty("--my", `${-PAGE_H / 2 + 30}px`);
     } else {
+      root.classList.remove("is-zoomed");
       const bottom = (pbar.offsetHeight || 0) + 30;              // the tab bar, and the place line above it
       const room = vh - HUD_TOP - bottom, sceneH = PAGE_H + 2 * BOARD;
       scale = Math.min((vw - 8) / (PAGE_W + BOARD), room / sceneH);
@@ -1981,6 +2046,10 @@ async function mountJournal(root, data) {
     }
     scene.style.setProperty("--scale", scale.toFixed(4));
     spacer.style.height = `${totalVh * vh}px`;
+    if (keep) {
+      const p = !remode ? keep.p : keep.at === "end" ? restP(leaves.length) : keep.at == null ? 0 : restP(pages[keep.at]._spread);
+      if (Math.abs(p - scrollPos()) > 1e-4) scrollTo({ top: rootTop + p * vh, behavior: "instant" });
+    }
     curS = -1;
     pRender = scrollPos(); pVel = 0;
     update(true);
@@ -2615,6 +2684,41 @@ void main() {
   }
   document.addEventListener("visibilitychange", () => vanishCheck());
 
+  /* The slips are tucked into their pages, so they turn with them (DM, Dec 2026: a slip used to slide across only once its
+     page was half turned, and arrived after it). A slip of the turning leaf (of a jump turn: of any leaf the turn carries)
+     sits on its page's top edge: on paper, once the fold has passed its foot it is carried over with the flap (its place on
+     the left, moved by the flap's own transform); a board flips it about the spine. Every other slip lies on the side its
+     page is on. (The individual translate / rotate / scale properties leave .tj-tab's own transform, tilt and hover, alone.) */
+  function tabsFollow(s, t, isEnd, JL) {
+    const rides = (pl) => (JL ? (JL.fwd ? pl >= JL.from && pl < JL.to : pl >= JL.to && pl < JL.from) : pl === s);
+    const moving = !!F && !isEnd && t > 0.0003 && t < 0.9997;
+    for (const tb of tabs) {
+      const pl = tb.page._leaf;
+      let onLeft = JL ? pl < (t > 0.5 ? JL.to : JL.from) : pl < s || (pl === s && t > 0.5) || isEnd;
+      let tr = "", ro = "", sc = "";
+      if (moving && rides(pl)) {
+        if (F.kind === "paper" && F.fold) {
+          const { n, m, a, b, te, tf } = F.fold;
+          onLeft = (tb.tx + tb.w / 2 - m[0]) * n[0] - m[1] * n[1] < 0;   // its foot (on the top edge) is past the fold
+          if (onLeft) {   // the flap: x' = R·(x + W) + (te, tf), R = [a −b; b a]; written about the slip's origin O (its foot)
+            const ox = -tb.tx - tb.w / 2, oy = tb.top + tb.h, X = ox + PAGE_W;
+            tr = `${(a * X - b * oy + te - ox).toFixed(1)}px ${(b * X + a * oy + tf - oy).toFixed(1)}px`;
+            ro = `${Math.atan2(b, a).toFixed(4)}rad`;
+          }
+        } else if (F.kind === "board") {   // renderBoard: scale(±cos πt, lift) about the spine, half-way down the page
+          const cs = Math.cos(Math.PI * t), lift = 1 + 0.035 * Math.sin(Math.PI * t), k = Math.max(Math.abs(cs), 0.001);
+          onLeft = cs < 0;
+          const ox = onLeft ? -tb.tx - tb.w / 2 : tb.tx + tb.w / 2, oy = tb.top + tb.h;
+          tr = `${((k - 1) * ox).toFixed(1)}px ${((lift - 1) * (oy - PAGE_H / 2)).toFixed(1)}px`;
+          sc = `${k.toFixed(4)} ${lift.toFixed(4)}`;
+        }
+      }
+      tb.el.classList.toggle("is-left", onLeft);
+      tb.el.classList.toggle("is-right", !onLeft);
+      setVar(tb.el, "translate", tr); setVar(tb.el, "rotate", ro); setVar(tb.el, "scale", sc);
+    }
+  }
+
   let lastP = -1;
   function update(force, pIn) {
     const p = pIn ?? pRender;
@@ -2681,15 +2785,9 @@ void main() {
     setVar(shadow, "--shl", `${shL.toFixed(2)}px`);
     setVar(shadow, "--shw", `${shW.toFixed(2)}px`);
 
-    // tabs follow their page
-    for (const tb of tabs) {
-      const pl = tb.page._leaf;
-      const onLeft = JL ? pl < (t > 0.5 ? JL.to : JL.from) : pl < s || (pl === s && t > 0.5) || isEnd;
-      tb.el.classList.toggle("is-left", onLeft);
-      tb.el.classList.toggle("is-right", !onLeft);
-      // (they stay on the closed book too, sticking out of the top of the pages under the board: they used to wait until
-      // the cover was more than half open and then appeared from nowhere, DM 2026-11-08)
-    }
+    // tabs follow their page (they stay on the closed book too, sticking out of the top of the pages under the board: they
+    // used to wait until the cover was more than half open and then appeared from nowhere, DM 2026-11-08)
+    tabsFollow(s, reduced ? (t < 0.5 ? 0 : 1) : t, isEnd, JL);
 
     // which page are we on? (switch to the next spread's page halfway through the turn)
     const vs = clamp(JL ? (t > 0.5 ? JL.to : JL.from) : t > 0.5 ? s + 1 : s, 0, L);
@@ -2709,7 +2807,9 @@ void main() {
     else drawMap(vs === 0 && !currentPageAt(0) ? -1 : wv, isEnd && u > 0.15);
     setText(hudP, data.route.showAll ? "" : M.wps[wv]?.label || "");
 
-    setVar(prog.parentElement, "--prog", (p / totalVh).toFixed(2));
+    // the progress bar: the pages read so far, of the whole campaign (both books in the web edition)
+    const read = isEnd ? pages.length : +(contentPageAt(vs)?.dataset.idx ?? -1) + 1;
+    setVar(prog.parentElement, "--prog", ((ownPart.off + read) / camp.total).toFixed(4));
     hint.classList.toggle("is-gone", p > 0.08);
     endCard.classList.toggle("is-on", isEnd && u > 0.15);
     const hudA = String(s === 0 && t < 0.3 ? 0 : isEnd ? 0.4 : 1);
@@ -2937,6 +3037,119 @@ void main() {
     mapToggle.setAttribute("aria-expanded", String(open));
     mapToggle.textContent = open ? "Close map" : "Map";
   });
+
+  /* ---- the progress bar (DM, Dec 2026): how far through the whole campaign (the web edition: both books), and a way to
+     any session in it. Hovering shows the session under the pointer; a click, or a drag and its release, goes there (in
+     the other book: the books swap and it opens there). While the pointer moves nothing is turned or loaded; the session
+     it rests on is made ready in idle time (its first spread fitted, its pictures decoded; the other book built), so the
+     jump itself is smooth. On phones it is only a bar (the bookmarks sheet leads to the sessions there). ---- */
+  const progEl = $(".tj-hud-progress"), progHl = progEl.querySelector(".tj-prog-hl"), progTicks = progEl.querySelector(".tj-prog-ticks");
+  const progTip = progEl.querySelector(".tj-prog-tip");
+  // a book's sessions (Book III: its chapters) in reading order: first page, its tab text ("Session 23", "12 March 2025")
+  // and where the party was
+  function bookMarks(qs, route, byChapter) {
+    const label = (id) => route?.waypoints?.find((w) => w.id === id)?.label || "";
+    return sessionStarts(qs, byChapter).map((m) => {
+      const q = (!byChapter && qs.find((x) => x.dataset.session === m.key)) || qs[m.page];
+      m.tab = (q.dataset.tab || (byChapter ? `Chapter ${m.key}` : `Session ${m.key}`)).split("·").map((x) => x.trim());
+      let id = "";
+      for (let j = m.page; j < qs.length && !id && (j === m.page || qs[j].dataset.session === m.key); j++) id = qs[j].dataset.map || "";
+      for (let j = m.page - 1; j >= 0 && !id; j--) id = qs[j].dataset.map || "";
+      m.place = byChapter ? "" : label(id);
+      return m;
+    });
+  }
+  const ownPart = { here: true, n: pages.length, off: 0, title: "", marks: bookMarks(pages, data.route, vol.theme === "dm") };
+  let camp = { parts: [ownPart], total: Math.max(1, pages.length), spans: [] };
+  function campaignSet(parts) {
+    let off = 0;
+    for (const P of parts) { P.off = off; off += P.n; }
+    camp = { parts, total: Math.max(1, off), spans: [] };
+    for (const P of parts) P.marks.forEach((m, i) => camp.spans.push({ P, m, a: P.off + m.page, b: P.off + (P.marks[i + 1]?.page ?? P.n) }));
+    // a tick where each session starts; where the books meet, a gap
+    progTicks.replaceChildren(...camp.spans.map((sp, i) => {
+      const t = el("i", i && sp.P !== camp.spans[i - 1].P ? "is-book" : "");
+      t.style.left = `${((100 * sp.a) / camp.total).toFixed(3)}%`;
+      return t;
+    }));
+    lastP = -1;
+  }
+  campaignSet([ownPart]);
+  if (data.other?.info) {   // (the other book's page data: fetched, not mounted; until then the bar waits, rather than jump)
+    progEl.classList.add("is-pending");
+    data.other.info().then((o) => {
+      const t = document.createElement("template");
+      t.innerHTML = o.pagesHtml || "";
+      const qs = [...t.content.querySelectorAll("section.page")];
+      const theirs = { here: false, n: qs.length, title: data.other.title, marks: bookMarks(qs, o.route, false) };
+      ownPart.title = data.other.here;
+      campaignSet(data.other.next ? [ownPart, theirs] : [theirs, ownPart]);
+    }).catch(() => {}).finally(() => { progEl.classList.remove("is-pending"); update(true); });
+  }
+  let progOn = null, progScrub = null, progWarmT = 0;
+  function progAt(x) {   // the session under screen x
+    const r = progEl.getBoundingClientRect(), g = clamp((x - r.left) / (r.width || 1)) * camp.total;
+    let hit = camp.spans[0] || null;
+    for (const sp of camp.spans) if (sp.a <= g) hit = sp;
+    return hit;
+  }
+  function progShow(x) {
+    const sp = progAt(x);
+    if (!sp) return;
+    progEl.classList.add("is-on");
+    if (sp !== progOn) {
+      progOn = sp;
+      progHl.style.left = `${((100 * sp.a) / camp.total).toFixed(3)}%`;
+      progHl.style.width = `${((100 * (sp.b - sp.a)) / camp.total).toFixed(3)}%`;
+      setText(progTip.querySelector(".n"), sp.m.tab[0]);
+      setText(progTip.querySelector(".d"), [sp.P.here ? "" : sp.P.title, sp.m.tab[1] || ""].filter(Boolean).join(" · "));
+      setText(progTip.querySelector(".p"), sp.m.place);
+      clearTimeout(progWarmT);
+      progWarmT = setTimeout(() => progWarm(sp), 140);
+    }
+    const w = progTip.offsetWidth;
+    progTip.style.setProperty("--tx", `${Math.round(clamp(x, w / 2 + 8, Math.max(w / 2 + 8, vw - w / 2 - 8)))}px`);
+  }
+  function progHide() {
+    progEl.classList.remove("is-on");
+    progOn = null;
+    clearTimeout(progWarmT);
+  }
+  function progWarm(sp) {   // make the jump there smooth: its first spread fitted and its pictures decoded (or the other book built)
+    if (!sp.P.here) { data.other?.warm?.(); return; }
+    const q = pages[sp.m.page], s = q?._spread;
+    if (s == null) return;
+    for (const f of [s > 0 ? leaves[s - 1]?.back : null, leaves[s]?.front].map(facePage)) {
+      if (f?.dataset.idx == null) continue;
+      fitPage(f);
+      for (const im of f.querySelectorAll("img")) im.decode?.().catch(() => {});
+    }
+  }
+  function progGo(sp) {
+    if (sp.P.here) { const q = pages[sp.m.page]; if (q && q._spread !== restingSpread()) jumpTurn(q._spread); }
+    else data.other?.openAt(sp.m.page);
+  }
+  const progLive = () => mode === "double" && !frozen;
+  progEl.addEventListener("pointermove", (e) => { if (progLive() && (progScrub === null || progScrub === e.pointerId)) progShow(e.clientX); });
+  progEl.addEventListener("pointerleave", () => { if (progScrub === null) progHide(); });
+  progEl.addEventListener("pointerdown", (e) => {
+    if (!progLive() || e.button !== 0) return;
+    e.preventDefault();
+    progEl.setPointerCapture?.(e.pointerId);
+    progScrub = e.pointerId;
+    progEl.classList.add("is-scrub");
+    progShow(e.clientX);
+  });
+  const progEnd = (e, go) => {
+    if (progScrub !== e.pointerId) return;
+    progScrub = null;
+    progEl.classList.remove("is-scrub");
+    const sp = go && progAt(e.clientX);
+    if (!go || e.pointerType !== "mouse") progHide();
+    if (sp) progGo(sp);
+  };
+  progEl.addEventListener("pointerup", (e) => progEnd(e, true));
+  progEl.addEventListener("pointercancel", (e) => progEnd(e, false));
 
   /* ---- margin notes: nudge a note into the nearest free gap if it lands on the text ----
      Positions come from the content (--x/--y); this only corrects collisions caused by real font metrics.
@@ -3261,6 +3474,12 @@ void main() {
     scrollTo({ top: rootTop + p * vh, behavior: "instant" });
   }
   const restingSpread = () => { const { s, t } = locate(pRender); return t > 0.5 ? s + 1 : s; };
+  // where the reader is (from the scroll position: a turn on its way there counts as arrived): the page on show, null on the
+  // closed front cover, "end" past the back cover
+  function readingAt() {
+    const { s: s0, t } = locate(scrollPos()), s = t > 0.5 ? s0 + 1 : s0, q = contentPageAt(s);
+    return s >= leaves.length ? "end" : q ? +q.dataset.idx : null;
+  }
   /* animate leaf `leaf` from turn progress T0 to T1 (1 = turned onto the left side) */
   function animateTurn(leaf, T0, T1, { top = false, P0 = null, dur = 900, ease = turnEase, final = null } = {}) {
     if (leaf < 0 || leaf >= leaves.length) return;
@@ -3281,6 +3500,20 @@ void main() {
     const sp = restingSpread(); if (sp > 0) animateTurn(sp - 1, 1, 0);
   }
 
+  /* A click or tap on a page turns it at once, without the fold (DM, Dec 2026: to leaf through quickly); the covers still
+     flip (the book moves aside as it opens and shuts). The wheel, the keys and a drag turn the page by hand as before. */
+  function clickTurn(dir) {
+    settleTurn();
+    clearPeek(true);
+    const sp = restingSpread(), leaf = dir > 0 ? sp : sp - 1;
+    if (!leaves[leaf]) return;
+    if (leaves[leaf].board) return dir > 0 ? turnForward() : turnBack();
+    queued = 0; queuedLeave = 0;
+    pRender = restP(sp + dir); pVel = 0; glide = false;
+    syncScroll(pRender);
+    update(true);
+  }
+
   // pointer → page coordinates (origin: spine, top of the page block; x < 0 is the left page)
   function toBook(e) {
     const r = slotR.getBoundingClientRect(), k = r.width / PAGE_W;
@@ -3298,7 +3531,7 @@ void main() {
   }
   book.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    if (gesture?.anim) { if (e.pointerType === "mouse") return; settleTurn(); }
+    if (gesture?.anim) settleTurn();   // (a click or a finger reaching for the next page doesn't wait for the last one)
     if (e.target.closest("button, a, input, select, textarea, .tj-tab, .tj-map, .tj-loose, .tj-dm")) return;
     const [x, y] = toBook(e);
     if (y < -BOARD || y > PAGE_H + BOARD) return;
@@ -3355,7 +3588,7 @@ void main() {
       const selecting = (getSelection?.().toString() || "").length > 0;
       if (cancelled || !quick || selecting) return;
       if (mode === "single" && canLeave(p.back ? -1 : 1)) data.leave(p.back ? -1 : 1);
-      else (p.back ? turnBack : turnForward)();
+      else clickTurn(p.back ? -1 : 1);
       return;
     }
     if (!gesture) return;
@@ -3540,6 +3773,10 @@ void main() {
   vanishRestore();   // (after fitting: the pages were measured with every word present)
   // decode the first spreads before lifting the curtain (on a slow line, not for longer than 1.5 s: they come in as they load)
   await Promise.race([Promise.all(imgs.slice(0, 4).map((i) => i.decode?.().catch(() => {}))), new Promise((r) => setTimeout(r, 1500))]);
+  // the web edition reopens where the reader left off (data.start: a page index, or "end"; shelf.js keeps it): the book lies
+  // open there before the curtain lifts
+  const startAt = data.start === "end" ? leaves.length : pages[data.start]?._spread;
+  if (startAt != null && !frozen) { measureRoot(); scrollTo({ top: rootTop + restP(startAt) * vh, behavior: "instant" }); }
   pRender = scrollPos();
   update(true);
   loading.classList.add("is-done");
@@ -3590,6 +3827,13 @@ void main() {
       return { x: r.left, y: r.top, w: r.width, h: r.height };
     },
     restingSpread: () => restingSpread(),
+    /** the open book's box on screen (both pages, their boards and the slips above them), wherever it lies, open or shut */
+    bookRect() {
+      const r = slotR.getBoundingClientRect(), k = r.width / PAGE_W, x0 = r.left - curShift * k;
+      return { left: x0 - (PAGE_W + BOARD + 30) * k, right: x0 + (PAGE_W + BOARD) * k, top: r.top - TABS_UP * k, bottom: r.top + (PAGE_H + BOARD) * k, width: (2 * (PAGE_W + BOARD) + 30) * k };
+    },
+    /** where the reader is, to come back to: the page on show (null: the closed front cover), or "end" past the back cover */
+    readingAt,
     /** scroll to segment s at local progress u (0..1), instantly — for tests/screenshots */
     seek(s, u = LEAD / segs[s].len) {
       const rootTop = root.getBoundingClientRect().top + scrollY;
@@ -3662,17 +3906,29 @@ async function mountShelf(cfg) {
   const opts = { noSnap: q.has("nosnap"), debug: q.has("debug") };
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const books = cfg.books.map((b) => ({ ...b, api: null, root: null, mounting: null, json: null }));
-  let cur = Math.max(0, books.findIndex((b) => location.hash === `#${b.id}`));
+  // where the reader was last time (DM, Dec 2026): that book, open at that page. A #book-N in the address wins (a link
+  // to a book opens it, closed, unless that is where the reader was)
+  const PLACE = "tj-place";
+  const saved = (() => { try { return JSON.parse(localStorage.getItem(PLACE) || "null"); } catch { return null; } })();
+  const byHash = books.findIndex((b) => location.hash === `#${b.id}`), bySaved = books.findIndex((b) => b.id === saved?.book);
+  let cur = Math.max(0, byHash >= 0 ? byHash : bySaved);
+  const start = saved && books[cur].id === saved.book ? saved.at : null;
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";   // (the journal puts the reader back itself)
   let busy = false;
 
   // (asset URLs made absolute: a relative url() inside a CSS custom property resolves against the stylesheet using it)
+  // (and its bookmark slips: they stick out of the pictures of it lying shut, at the edge of the desk and in flight)
   const fetchData = (b) => (b.json ??= fetch(b.data).then((r) => r.json()).then((d) => {
     for (const k in d.assets) d.assets[k] = new URL(d.assets[k], location.href).href;
+    const t = document.createElement("template");
+    t.innerHTML = d.pagesHtml || "";
+    b.theme = d.book?.theme || "";
+    b.slipKeys = sessionStarts([...t.content.querySelectorAll("section.page")], b.theme === "dm").map((x) => x.key);
     return d;
   }));
   const near = (i) => i + 1 < books.length ? books[i + 1] : books[i - 1];   // the other book (two of them)
   const canLeave = (b, dir) => !busy && books.indexOf(b) === cur && !!books[cur + dir];
-  function mount(b, frozen) {
+  function mount(b, frozen, at = null) {
     return (b.mounting ??= (async () => {
       b.root = document.createElement("div");
       b.root.className = "tj-root";
@@ -3680,52 +3936,60 @@ async function mountShelf(cfg) {
       (frozen ? dock : flow).append(b.root);
       // the other book, for the phones' tab bar and the end card ("Open Book II")
       const o = near(books.indexOf(b)), j = books.indexOf(o);
+      // (info: its pages and route, for the progress bar across both books; warm: build it now, it is about to be opened)
       const other = { title: o.title, here: b.title, next: j > books.indexOf(b), open: () => swap(j, "start"),
-        openAt: (page) => swap(j, "start", page), pagesHtml: () => fetchData(o).then((d) => d.pagesHtml) };
-      b.api = await mountJournal(b.root, { ...(await fetchData(b)), ...opts, frozen, other,
+        openAt: (page) => swap(j, "start", page), pagesHtml: () => fetchData(o).then((d) => d.pagesHtml),
+        info: () => fetchData(o).then((d) => ({ pagesHtml: d.pagesHtml, route: d.route })), warm: () => { if (!busy) mount(o, true); } };
+      b.api = await mountJournal(b.root, { ...(await fetchData(b)), ...opts, frozen, other, start: at,
         canLeave: (dir) => canLeave(b, dir), leave: (dir) => swap(cur + dir, dir > 0 ? "start" : "end") });
       return b.api;
     })());
   }
 
-  /* the other book, lying closed at the edge of the desk */
+  /* the other book, lying closed at the edge of the desk. It lies on the open book's desk, inside its stage (moved there
+     whenever the books change places), so the journal's HUD, progress bar and cards are drawn over it, not under it */
   const other = document.createElement("button");
   other.type = "button";
   other.className = "tj-shelf-other";
   other.innerHTML = `<div class="tj-shelf-thumb"></div><span class="tj-shelf-label"></span>`;
-  document.body.append(other);
   // it lies in the lower right corner of the desk, about three fifths of it on the table and the rest beyond the edge
-  // (DM round 28); if the party's portraits reach down that far, it slides further off the edge, and with too little of
-  // it left on the desk (or on phones and portrait screens) it is put away
+  // (DM round 28). It must not lie on the party's portraits, the map or the book (zoomed in, the book may fill the screen),
+  // tilted and lifted under the hand as it may be: it slides further off the edge until it clears them, and with too
+  // little of it left on the desk (or on phones and portrait screens) it is put away
   function placeOther() {
-    const R = books[cur].root;
-    if (!R || R.classList.contains("is-single")) { other.classList.add("is-off"); return; }
-    const width = Math.round(Math.min(230, Math.max(130, innerWidth * 0.115))), height = (width * BOARD_H) / BOARD_W;
-    const left = innerWidth - width - Math.max(24, innerWidth * 0.03);
-    let top = innerHeight - height * 0.6;
-    const who = R.querySelector(".tj-who");
-    if (who && !who.classList.contains("is-empty")) {
-      const w = who.getBoundingClientRect();
-      if (w.right > left - 20 && w.bottom + 12 > top) top = w.bottom + 12;
-    }
-    other.classList.toggle("is-off", innerHeight - top < 36);
+    const R = books[cur].root, A = books[cur].api;
+    if (!R || !A || R.classList.contains("is-single")) { other.classList.add("is-off"); return; }
+    const st = R.querySelector(".tj-stage"), W = st.clientWidth || innerWidth, H = st.clientHeight || innerHeight;
+    const width = Math.round(Math.min(230, Math.max(130, W * 0.115))), height = (width * BOARD_H) / BOARD_W;
+    const left = W - width - Math.max(24, W * 0.03);
+    // its footprint: the box around it tilted as far as the hover tilts it (4° more, and 14 px up)
+    // (and its slips, up to 64 design px above its board)
+    const a = ((Math.abs(parseFloat(getComputedStyle(other).getPropertyValue("--tilt")) || 7) + 4) * Math.PI) / 180;
+    const padX = (width * Math.cos(a) + height * Math.sin(a) - width) / 2, padY = (width * Math.sin(a) + height * Math.cos(a) - height) / 2 + 14 + (64 * width) / BOARD_W;
+    let top = H - height * 0.6;
+    const clear = [R.querySelector(".tj-who:not(.is-empty) .tj-who-row"), R.querySelector(".tj-map")].map((e) => e?.getBoundingClientRect()).filter((r) => r?.width);
+    clear.push(A.bookRect());
+    for (const r of clear) if (r.right + 12 > left - padX && r.left - 12 < left + width + padX && r.bottom + 12 > top - padY) top = r.bottom + 12 + padY;
+    other.classList.toggle("is-off", H - top < 40);
     Object.assign(other.style, { left: `${left.toFixed(0)}px`, top: `${top.toFixed(0)}px`, width: `${width}px` });
     other.querySelector(".tj-shelf-card")?.style.setProperty("--k", (width / BOARD_W).toFixed(4));
   }
-  addEventListener("resize", () => placeOther());
+  addEventListener("resize", () => requestAnimationFrame(placeOther));   // (once the journal has laid itself out again)
   // the who's-who grows a second row when more companions join (and briefly while portraits fade out): follow it
   const whoSize = new ResizeObserver(() => placeOther());
   const watchWho = () => { whoSize.disconnect(); const w = books[cur].root?.querySelector(".tj-who"); if (w) whoSize.observe(w); };
   const showOther = () => {
     const o = near(cur);
+    books[cur].root.querySelector(".tj-stage").append(other);
     watchWho();
     placeOther();
     const thumb = other.querySelector(".tj-shelf-thumb");
-    if (thumb.dataset.book !== o.id) {   // the book's real front cover, scaled down to the button
+    if (thumb.dataset.book !== o.id || (!thumb.dataset.slips && o.slipKeys)) {   // the book's real front cover, scaled down to the button
       const c = card(o);
       c.style.setProperty("--k", ((parseFloat(other.style.width) || 160) / BOARD_W).toFixed(4));
       thumb.replaceChildren(c);
       thumb.dataset.book = o.id;
+      thumb.dataset.slips = o.slipKeys ? "1" : "";
     }
     other.querySelector(".tj-shelf-label").textContent = o.title;
     other.setAttribute("aria-label", `Open ${o.title}`);
@@ -3758,10 +4022,17 @@ async function mountShelf(cfg) {
     const c = document.createElement("div");
     c.className = "tj-root tj-shelf-card";
     c.dataset.volume = String(b.volume || 1);
-    const flip = document.createElement("div"), front = buildCover(b.cover, b.mark || ""), back = buildBackCover(b.cover);
+    const flip = document.createElement("div");
     flip.className = "tj-shelf-flip";
-    front.classList.add("is-front"); back.classList.add("is-back");
-    flip.append(front, back);
+    // each side: the board, and the slips sticking out of the pages under it (once the book's pages are known)
+    const side = (cls, board, back) => {
+      const d = document.createElement("div");
+      d.className = `tj-shelf-side ${cls}`;
+      if (b.slipKeys) d.append(closedSlips(b.slipKeys, b.theme, back));
+      d.append(board);
+      return d;
+    };
+    flip.append(side("is-front", buildCover(b.cover, b.mark || ""), false), side("is-back", buildBackCover(b.cover), true));
     c.append(flip);
     return c;
   }
@@ -3789,6 +4060,13 @@ async function mountShelf(cfg) {
     p.k = r.w / BOARD_W;   // its scale at rest at r
     document.body.append(p);
     return p;
+  }
+
+  // where the reader is, kept for the next visit: the book, and its page (or the closed front cover, or past the end)
+  function remember() {
+    const A = books[cur].api;
+    if (busy || !A) return;
+    try { localStorage.setItem(PLACE, JSON.stringify({ book: books[cur].id, at: A.readingAt() })); } catch { /* no storage */ }
   }
 
   async function swap(j, land = "start", page = null) {   // (page: then open it at that page, e.g. a bookmark)
@@ -3864,12 +4142,20 @@ async function mountShelf(cfg) {
       busy = false;
       settling = true;
       other.classList.remove("is-busy");
+      remember();
     }
   }
 
-  await mount(books[cur], false);
+  const otherData = fetchData(near(cur)).catch(() => null);   // (its slips for the picture at the edge of the desk; fetched alongside)
+  await mount(books[cur], false, start);
+  await otherData;
   window.__tj = books[cur].api;
+  if (cur !== byHash && cur > 0) history.replaceState(null, "", `#${books[cur].id}`);   // (reopened in Book II)
+  document.title = books[cur].pageTitle || document.title;
   showOther();
+  addEventListener("scroll", () => { clearTimeout(remember.t); remember.t = setTimeout(remember, 500); }, { passive: true });
+  addEventListener("pagehide", remember);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) remember(); });
   // get the other book ready when it is about to be needed: near the edge that leads to it, and in idle time
   const warm = () => {
     if (busy) return;
