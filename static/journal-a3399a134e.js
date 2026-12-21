@@ -555,20 +555,17 @@ const SINGLE_BP = 760;
 // book grows on to fill the screen
 const ZOOM_TOP = 6, ZOOM_BOTTOM = 24;
 
-/* The browser's zoom (DM, Dec 2026: "zooming in should make the book fill the screen"). No browser reports its zoom
-   level, but zooming changes devicePixelRatio: the ratio is taken against the one this screen had when the journal was
-   first opened on it, which is kept, so a reload at 150 % still counts as zoomed; a lower one replaces it (the first
-   visit may have been zoomed in already: Ctrl+0 then sets things right). A screen is known by its width in
-   device-independent px (Chromium keeps it under zoom) or in device px (Firefox reports CSS px, which zoom scales). */
+/* The browser's zoom (DM, Dec 2026: "zooming in should make the book fill the screen"; "but the default should be as it
+   once was"). No browser reports its zoom level, but zooming changes devicePixelRatio: the ratio is taken against the one
+   the page was opened with, so the journal always opens as it was laid out (the book and all its slips, with a gap above
+   and below), whatever zoom the browser kept for the site, and zooming in from there makes the book bigger. (A ratio kept
+   from the first visit made a page opened later look zoomed in, or not, by chance.) Another screen (the window moved to
+   one with another scaling) starts afresh: a screen is known by its width in device-independent px (Chromium keeps it
+   under zoom) or in device px (Firefox reports CSS px, which zoom scales). */
 let zoomBase = null;
 function zoomLevel() {
   const dpr = devicePixelRatio || 1, sw = screen.width, phys = Math.round(screen.width * dpr);
-  const here = (b) => !!b?.dpr && (b.sw === sw || Math.abs(b.phys - phys) <= 2);
-  if (!here(zoomBase)) try { zoomBase = JSON.parse(localStorage.getItem("tj-zoom-base") || "null"); } catch { /* no storage */ }
-  if (!here(zoomBase) || dpr < zoomBase.dpr - 0.005) {
-    zoomBase = { dpr, sw, phys };
-    try { localStorage.setItem("tj-zoom-base", JSON.stringify(zoomBase)); } catch { /* no storage: zoom counts from this load */ }
-  }
+  if (!zoomBase || (zoomBase.sw !== sw && Math.abs(zoomBase.phys - phys) > 2)) zoomBase = { dpr, sw, phys };
   return dpr / zoomBase.dpr;
 }
 const FONT_HREF =
