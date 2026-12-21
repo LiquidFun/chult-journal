@@ -551,7 +551,8 @@ const UI = 1.2;
 // Each spread rests LEAD (viewport heights) into its segment; O_F is how far a hovered corner lifts (book px).
 const LEAD = 0.24, O_F = [-82, -62];
 const SINGLE_BP = 760;
-// zoomed in, the book may fill the screen: px kept free above the slips and below the book (the progress bar)
+// zoomed in, past the HUD's margins: px still kept free above the slips and below the book (the progress bar), until the
+// book grows on to fill the screen
 const ZOOM_TOP = 6, ZOOM_BOTTOM = 24;
 
 /* The browser's zoom (DM, Dec 2026: "zooming in should make the book fill the screen"). No browser reports its zoom
@@ -2012,20 +2013,31 @@ async function mountJournal(root, data) {
     if (mode === "double") {
       const MAP_SZ = 0.86, mapW = 420 * MAP_SZ, tabs = 30;
       const MAP_X = PAGE_W + 20;   // map lies just beside the book, its corner barely touching the board
-      const left = -(PAGE_W + BOARD) - tabs, right = MAP_X + mapW + 10, bookRight = PAGE_W + BOARD + 10;
-      const hudTop = HUD_TOP * UI, hudBottom = HUD_BOTTOM * UI, sceneW = right - left, sceneH = TABS_UP + PAGE_H + BOARD, room = vh - hudTop - hudBottom;
+      const left = -(PAGE_W + BOARD) - tabs, right = MAP_X + mapW + 10, half = PAGE_W + BOARD;
+      const hudTop = HUD_TOP * UI, hudBottom = HUD_BOTTOM * UI, sceneW = right - left, sceneH = TABS_UP + PAGE_H + BOARD;
       const fitScene = (w, h) => Math.min((w - 24) / sceneW, (h - hudTop - hudBottom) / sceneH, 1.15 * UI);
       scale = fitScene(vw, vh);
       // Zoomed in, the book keeps the size it has at 100 %, times the zoom (as anything on a web page does), until the book
-      // alone fills the screen: then the HUD lies over the desk and the map beside the book may run off the right edge.
-      // (Fitting the whole scene to the viewport made zooming in shrink the book: the HUD's margins grew with the zoom.)
+      // itself fills the screen: its pages from the top edge to the bottom one (the slips and the boards' rims just beyond),
+      // or its boards from the left edge to the right one. (Fitting the whole scene to the viewport made zooming in shrink
+      // the book: the HUD's margins grew with the zoom.)
+      const full = Math.min(vw / (2 * half), (vh + 1) / PAGE_H);   // (+1: a page edge rounded to whole px never shows the rim)
       const z = zoomLevel();
-      if (z > 1.01) scale = Math.max(scale, Math.min(fitScene(vw * z, vh * z), (vw - 24) / (bookRight - left), (vh - ZOOM_TOP - ZOOM_BOTTOM) / sceneH));
-      const over = Math.max(0, sceneH * scale - room);   // taken from the HUD's margins, top and bottom in proportion
-      const top = over ? hudTop - (over * (hudTop - ZOOM_TOP)) / (hudTop - ZOOM_TOP + hudBottom - ZOOM_BOTTOM) : hudTop + (room - sceneH * scale) / 2;
-      // centred; if the map doesn't fit beside the book, the book stays whole at the left and the map runs off the edge
-      const sx = Math.round(Math.max(vw / 2 - ((left + right) / 2) * scale, 12 - left * scale)), sy = Math.round(top + (TABS_UP + PAGE_H / 2) * scale);
-      root.classList.toggle("is-zoomed", over > 0.5 || sx + right * scale > vw);
+      if (z > 1.01) scale = Math.max(scale, Math.min(fitScene(vw * z, vh * z), full));
+      // The height it lacks is taken from the HUD's margins first (the session line then lies over the desk), down to
+      // ZOOM_TOP / ZOOM_BOTTOM; then from those, the slips above the book and the boards' rims (k: 0 → 1), until the pages
+      // reach the edges
+      const avail = vh - sceneH * scale, wTop = ZOOM_TOP + TABS_UP * full, cutMax = wTop + ZOOM_BOTTOM + BOARD * full;
+      let top, k = 0;
+      if (avail >= hudTop + hudBottom) top = hudTop + (avail - hudTop - hudBottom) / 2;
+      else if (avail >= ZOOM_TOP + ZOOM_BOTTOM) top = hudTop - ((hudTop + hudBottom - avail) * (hudTop - ZOOM_TOP)) / (hudTop - ZOOM_TOP + hudBottom - ZOOM_BOTTOM);
+      else { const cut = ZOOM_TOP + ZOOM_BOTTOM - avail; k = clamp(cut / cutMax); top = ZOOM_TOP - (cut * wTop) / cutMax; }
+      // centred; if the map doesn't fit beside the book, the book stays whole at the left and the map runs off the edge;
+      // while the book grows to fill the screen it moves to its middle
+      const sxScene = Math.max(vw / 2 - ((left + right) / 2) * scale, 12 - left * scale);
+      const sx = Math.round(k ? clamp(lerp(sxScene, vw / 2, k), half * scale, vw - half * scale) : sxScene), sy = Math.round(top + (TABS_UP + PAGE_H / 2) * scale);
+      root.classList.toggle("is-zoomed", avail < hudTop + hudBottom - 0.5 || sx + right * scale > vw);
+      root.classList.toggle("is-filled", k > 0);   // (the slips leave the screen: so does the session line)
       scene.style.setProperty("--sx", `${sx}px`);
       scene.style.setProperty("--sy", `${sy}px`);
       M.map.style.setProperty("--msz", String(MAP_SZ));
@@ -2035,7 +2047,7 @@ async function mountJournal(root, data) {
       M.map.style.setProperty("--mx", `${MAP_X}px`);
       M.map.style.setProperty("--my", `${-PAGE_H / 2 + 30}px`);
     } else {
-      root.classList.remove("is-zoomed");
+      root.classList.remove("is-zoomed", "is-filled");
       const bottom = (pbar.offsetHeight || 0) + 30;              // the tab bar, and the place line above it
       const room = vh - HUD_TOP - bottom, sceneH = PAGE_H + 2 * BOARD;
       scale = Math.min((vw - 8) / (PAGE_W + BOARD), room / sceneH);

@@ -32,6 +32,9 @@ body { margin: 0; background: #120c08; color: #e9dcc0; }
   color: var(--tj-ink);
   background: var(--tj-desk);
   isolation: isolate;
+  /* the scroll position is the book's timeline: when the window (or the zoom) changes the screen's height, the browser's
+     scroll anchoring would move it to keep the shrinking stage's content in place, half a page off; layout() puts it right */
+  overflow-anchor: none;
 }
 .tj-root *, .tj-root *::before, .tj-root *::after { box-sizing: border-box; }
 .tj-root [hidden] { display: none !important; }
@@ -554,6 +557,7 @@ body { margin: 0; background: #120c08; color: #e9dcc0; }
 .tj-root:not(.is-single) :is(.tj-hud-session, .tj-hud-keys, .tj-hint, .tj-end) { zoom: 1.2; }
 .tj-root:not(.is-single) .tj-hud-place { display: none; }
 .tj-root.is-zoomed .tj-hud-keys { display: none; }   /* (zoomed in, the book fills the screen: the hint would lie on the map) */
+.tj-root.is-filled .tj-hud-session { visibility: hidden; }   /* (zoomed in further: the book fills the screen) */
 .tj-root.is-zoomed .tj-hud-session::before {   /* …and the session lies over the slips: a little darkness behind it */
   content: ""; position: absolute; inset: -18px -64px -22px -40px; z-index: -1;
   background: radial-gradient(farthest-side, rgba(12,8,4,.82), rgba(12,8,4,.62) 55%, rgba(12,8,4,0));
